@@ -1,0 +1,24 @@
+[build-system]
+requires = ["hatchling>=1.22.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gmapi-audit"
+version = "0.1.0"
+description = "CLI to audit Google Maps Platform API key access (modern + legacy)."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "You" }]
+dependencies = [
+  "httpx>=0.27.0",
+  "typer>=0.12.3",
+  "rich>=13.7.1",
+]
+
+[project.scripts]
+gmapi-audit = "gmaps_key_audit.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gmaps_key_audit"]
+
