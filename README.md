@@ -17,13 +17,13 @@ pip install -e .
 ### Usage
 
 ```bash
-gmapi-audit --api-key "YOUR_KEY"
+gmapi-audit run --api-key "YOUR_KEY"
 
 # Test a browser-restricted key
-gmapi-audit --api-key "YOUR_KEY" --referer "https://example.com/" --origin "https://example.com"
+gmapi-audit run --api-key "YOUR_KEY" --referer "https://example.com/" --origin "https://example.com"
 
 # Only run a subset
-gmapi-audit --api-key "YOUR_KEY" --only places,routes
+gmapi-audit run --api-key "YOUR_KEY" --only places,routes
 ```
 
 ### Output
