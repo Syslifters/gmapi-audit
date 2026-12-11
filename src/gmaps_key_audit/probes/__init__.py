@@ -1,4 +1,4 @@
-from .registry import all_probes, probe_ids
+from .base import Probe
+from .registry import all_probes, categories, probe_ids
 
-__all__ = ["all_probes", "probe_ids"]
-
+__all__ = ["Probe", "all_probes", "categories", "probe_ids"]

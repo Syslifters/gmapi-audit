@@ -5,24 +5,33 @@ from typing import Any, Dict, Optional
 
 import httpx
 
+from . import __version__
 
-def build_common_headers(
+USER_AGENT = f"gmapi-audit/{__version__}"
+
+
+def poc_headers(
     *,
     referer: Optional[str],
     origin: Optional[str],
     api_key_header: Optional[str] = None,
+    extra: Optional[Dict[str, str]] = None,
 ) -> Dict[str, str]:
-    headers: Dict[str, str] = {
-        "User-Agent": "gmapi-audit/0.1 (+local)",
-        "Accept": "application/json",
-    }
+    """Headers that matter for reproducing a request (shown in PoCs)."""
+    headers: Dict[str, str] = {}
     if referer:
         headers["Referer"] = referer
     if origin:
         headers["Origin"] = origin
     if api_key_header:
         headers["X-Goog-Api-Key"] = api_key_header
+    headers.update(extra or {})
     return headers
+
+
+def request_headers(poc: Dict[str, str]) -> Dict[str, str]:
+    """Headers actually sent by the tool: PoC headers + client identification."""
+    return {"User-Agent": USER_AGENT, "Accept": "application/json", **poc}
 
 
 def safe_json(resp: httpx.Response) -> Optional[Any]:
@@ -37,7 +46,7 @@ def body_snippet(resp: httpx.Response, limit: int = 400) -> str:
         text = resp.text
     except Exception:
         return ""
-    text = (text or "").strip()
+    text = " ".join((text or "").split())
     if len(text) > limit:
         return text[:limit] + "…"
     return text
@@ -49,33 +58,39 @@ def curl_command(
     url: str,
     headers: Optional[Dict[str, str]] = None,
     json_body: Optional[Dict[str, Any]] = None,
+    output_file: Optional[str] = None,
+    multiline: bool = False,
 ) -> str:
-    parts = ["curl", "-i", "-sS", "-X", method.upper()]
+    parts = ["curl", "-sS"]
+    if output_file:
+        parts += ["-o", output_file, "-w", "%{http_code} %{content_type}\\n"]
+    else:
+        parts += ["-i"]
+    if method.upper() != "GET" or json_body is not None:
+        parts += ["-X", method.upper()]
     for k, v in (headers or {}).items():
         parts += ["-H", f"{k}: {v}"]
     if json_body is not None:
-        # Avoid duplicating Content-Type if caller already set it.
-        has_ct = False
-        for k in (headers or {}).keys():
-            if k.lower() == "content-type":
-                has_ct = True
-                break
-        if not has_ct:
+        if not any(k.lower() == "content-type" for k in (headers or {})):
             parts += ["-H", "Content-Type: application/json"]
         parts += ["--data", json.dumps(json_body, separators=(",", ":"))]
-    parts += [url]
-    return " ".join(_sh_quote(p) for p in parts)
+    if not multiline:
+        return " ".join(sh_quote(p) for p in parts + [url])
+    # Pretty form: curl flags on the first line, then one -H / --data per line, URL last.
+    first, rest, i = [], [], 0
+    while i < len(parts) and parts[i] not in ("-H", "--data"):
+        first.append(parts[i])
+        i += 1
+    while i < len(parts):
+        rest.append(f"{parts[i]} {sh_quote(parts[i + 1])}")
+        i += 2
+    lines = [" ".join(sh_quote(p) for p in first)] + ["  " + r for r in rest] + ["  " + sh_quote(url)]
+    return " \\\n".join(lines)
 
 
-def _sh_quote(s: str) -> str:
+def sh_quote(s: str) -> str:
     if s == "":
         return "''"
-    safe = True
-    for c in s:
-        if not (c.isalnum() or c in "._-/:?&=,@" or c == "%"):
-            safe = False
-            break
-    if safe:
+    if all(c.isalnum() or c in "._-/:,@%+" for c in s):
         return s
     return "'" + s.replace("'", "'\"'\"'") + "'"
-
