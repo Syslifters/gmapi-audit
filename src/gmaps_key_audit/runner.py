@@ -1,60 +1,38 @@
 from __future__ import annotations
 
-from typing import List, Optional, Set
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Callable, List, Optional
 
 import httpx
 
-from .models import ProbeContext, ProbeResult, ProbeStatus
-from .probes import all_probes
+from .models import AuditReport, ProbeContext, ProbeResult
+from .probes import Probe
 
 
 def run_probes(
+    probes: List[Probe],
+    ctx: ProbeContext,
     *,
-    api_key: str,
-    referer: Optional[str],
-    origin: Optional[str],
-    timeout_s: float,
-    only: Optional[Set[str]] = None,
-) -> List[ProbeResult]:
-    ctx = ProbeContext(api_key=api_key, referer=referer, origin=origin, timeout_s=timeout_s)
-
-    selected = []
-    for p in all_probes():
-        if only and p.probe_id not in only:
-            continue
-        selected.append(p)
-
-    results: List[ProbeResult] = []
-    with httpx.Client(follow_redirects=False) as client:
-        for p in selected:
-            try:
-                r = p.run(client, ctx)
-                # Ensure the user-facing probe id is stable and matches `--only` / pricing keys.
-                # Keep any lower-level detail id for debugging.
-                detail_id = r.probe_id
-                meta = dict(r.meta or {})
-                if detail_id != p.probe_id:
-                    meta.setdefault("detail_id", detail_id)
-                results.append(
-                    ProbeResult(
-                        probe_id=p.probe_id,
-                        label=r.label,
-                        status=r.status,
-                        why=r.why,
-                        poc=r.poc,
-                        http_status=r.http_status,
-                        endpoint=r.endpoint,
-                        meta=meta or None,
-                    )
-                )
-            except httpx.RequestError as e:
-                results.append(
-                    ProbeResult(
-                        probe_id=p.probe_id,
-                        label=p.label,
-                        status=ProbeStatus.FAIL,
-                        why=f"Network error: {e}",
-                    )
-                )
-    return results
-
+    concurrency: int = 8,
+    on_result: Optional[Callable[[ProbeResult], None]] = None,
+) -> AuditReport:
+    """Run probes concurrently; results keep catalog order."""
+    started = time.monotonic()
+    results: List[Optional[ProbeResult]] = [None] * len(probes)
+    limits = httpx.Limits(max_connections=max(concurrency, 1) * 2)
+    with httpx.Client(follow_redirects=False, limits=limits) as client:
+        with ThreadPoolExecutor(max_workers=max(concurrency, 1)) as pool:
+            futures = {pool.submit(p.run, client, ctx): i for i, p in enumerate(probes)}
+            for fut in as_completed(futures):
+                res = fut.result()
+                results[futures[fut]] = res
+                if on_result:
+                    on_result(res)
+    return AuditReport(
+        api_key=ctx.api_key,
+        referer=ctx.referer,
+        origin=ctx.origin,
+        results=[r for r in results if r is not None],
+        duration_s=time.monotonic() - started,
+    )
